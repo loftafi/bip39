@@ -20,6 +20,12 @@ Below is example code that demonstrates how to create and read seed phrases.
     // read from the seed phrase.
     try testing.expectEqualSlices(u8, secret_entropy, extract_entropy);
 
+    // Convert a seed phrase into a seed that can be used for
+    // generating a public/private key.
+    const optional_passphrase = "";
+    const seed = try createSeed(seed_phrase, optional_passphrase, allocator);
+    defer allocator.free(seed);
+
 ## License
 
 This code is released under the MIT license. License must be included in any

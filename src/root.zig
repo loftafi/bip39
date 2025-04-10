@@ -283,6 +283,30 @@ pub fn seedPhraseToEntropy(seed_phrase: []const u8, entropy: *[32]u8) ![]const u
     return result;
 }
 
+/// Generate the 64 byte seed that is deterministically
+/// generated from this seed phrase.
+pub fn createSeed(seed_phrase: []const u8, passphrase: []const u8, allocator: std.mem.Allocator) ![]const u8 {
+    if (seed_phrase.len == 0) {
+        return Error.InvalidPhraseLength;
+    }
+    var passphrase_data = std.ArrayList(u8).init(allocator);
+    defer passphrase_data.deinit();
+    try passphrase_data.appendSlice("mnemonic");
+    try passphrase_data.appendSlice(passphrase);
+    var seed: [64]u8 = undefined;
+    try std.crypto.pwhash.pbkdf2(
+        &seed,
+        seed_phrase,
+        passphrase_data.items,
+        2048,
+        std.crypto.auth.hmac.sha2.HmacSha512,
+    );
+    std.debug.assert(seed.len == 64);
+    return allocator.dupe(u8, &seed);
+}
+
+/// Retern the language matching the first recognised word
+/// in the seed phrase.
 pub fn detectLanguage(seed_phrase: []const u8) !wordlist.Language {
     var iterator = std.mem.tokenizeAny(u8, seed_phrase, " ,|-\n\r\t");
     while (iterator.next()) |token| {
@@ -336,6 +360,20 @@ test "generate_collisions" {
     while (i.next()) |v| {
         allocator.free(v.key_ptr.*);
     }
+}
+
+test "create_seed" {
+    const allocator = std.testing.allocator;
+    const seed_phrase = "member embrace push satoshi card surprise bicycle orbit vehicle fame romance envelope";
+
+    var data = [_]u8{0} ** 32;
+    const entropy = try seedPhraseToEntropy(seed_phrase, &data);
+    try testing.expectEqualSlices(u8, entropy, &[_]u8{ 0x8a, 0xc9, 0x12, 0xba, 0xdf, 0xb2, 0x29, 0xb4, 0xc5, 0x7c, 0xdf, 0xf1, 0xea, 0x4e, 0xee, 0x25 });
+
+    const seed = try createSeed(seed_phrase, "", allocator);
+    defer allocator.free(seed);
+    const expects = [_]u8{ 0x68, 0x3d, 0x0c, 0xe6, 0x4f, 0x1b, 0x95, 0x6e, 0x28, 0xab, 0xed, 0x3f, 0xaf, 0xd5, 0x6b, 0xec, 0xdd, 0x6c, 0x48, 0x05, 0x44, 0xf7, 0xa2, 0xf3, 0xf3, 0xc7, 0x85, 0x81, 0x1c, 0x1e, 0xbe, 0x89, 0xf5, 0x8f, 0x4a, 0x63, 0xfb, 0xd6, 0x2c, 0xd8, 0xb4, 0xc4, 0xeb, 0xbf, 0xeb, 0xaa, 0x65, 0x93, 0xd2, 0x8a, 0x24, 0xbe, 0xf6, 0x7d, 0x2c, 0x19, 0xc9, 0x3a, 0x89, 0x46, 0x5b, 0xc4, 0x8c, 0xcd };
+    try std.testing.expectEqualSlices(u8, seed, &expects);
 }
 
 test "seed_phrases" {
