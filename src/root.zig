@@ -1,9 +1,6 @@
 //! Genereate, read and validate
 //! [BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki)
 //! Seed Phrases.
-const std = @import("std");
-const wordlist = @import("words.zig");
-const testing = std.testing;
 
 /// Choose a valid word length from these options.
 /// 12, 15, 18, 21, and 24 are valid word lengths.
@@ -478,3 +475,7 @@ const TEST_SAMPLES = [_]TestSample{
         .phrase = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote",
     },
 };
+
+const std = @import("std");
+const wordlist = @import("words.zig");
+const testing = std.testing;
