@@ -8,8 +8,9 @@ not use for anything important or of value. Use at your own risk.
 Below is example code that demonstrates how to create and read seed phrases.
 
     // Generate a 12 word seed phrase
-    const secret_entropy = try generateEntropy(.length_12);
-    const seed_phrase = try entropyToSeedPhrase(i.entropy, allocator),
+    var key: [32]u8 = undefined;
+    const secret_entropy = try generateEntropy(io, .length_12, &key);
+    const seed_phrase = try entropyToSeedPhrase(i.entropy, .english, allocator),
     defer allocator.free(seed_phrase);
 
     // Read the secret entropy from the seed phrase
