@@ -85,7 +85,11 @@ pub fn inferPhraseLength(entropy_byte_count: usize) !PhraseLength {
 
 /// Generate a number of random bytes corresponding to
 /// the desired seed phrase length.
-pub fn generateEntropy(phrase_length: PhraseLength, out: *[32]u8) ![]const u8 {
+pub fn generateEntropy(
+    io: std.Io,
+    phrase_length: PhraseLength,
+    out: *[32]u8,
+) ![]const u8 {
     // number of words, produces a certain number of entropy.
     //
     // words = (entropy + checksum) / 11
@@ -93,7 +97,7 @@ pub fn generateEntropy(phrase_length: PhraseLength, out: *[32]u8) ![]const u8 {
     //
     // entropy  = (words * 11 * 32) / 33
     // i.e.  (12 words * 11 * 32) / 33 = 128 bits
-    var entropy = @as(u64, @intFromEnum(phrase_length)) * 11 * 32;
+    var entropy = @as(u64, @backingInt(phrase_length)) * 11 * 32;
     entropy = @divExact(entropy, 33);
 
     // Entropy bits can be stuffed into between 16 and 32 bytes
@@ -101,7 +105,7 @@ pub fn generateEntropy(phrase_length: PhraseLength, out: *[32]u8) ![]const u8 {
     std.debug.assert(inferPhraseLength(length) != Error.InvalidEntropyLength);
 
     const data = out[0..length];
-    std.crypto.random.bytes(data);
+    try std.Io.randomSecure(io, data);
 
     return data;
 }
@@ -111,7 +115,11 @@ pub fn generateEntropy(phrase_length: PhraseLength, out: *[32]u8) ![]const u8 {
 /// checksum data. The result must be deallocated.
 ///
 /// Returns InvalidEntropyLength error if the data is not valid entropy.
-pub fn entropyToSeedPhrase(entropy: []const u8, language: wordlist.Language, allocator: std.mem.Allocator) ![]const u8 {
+pub fn entropyToSeedPhrase(
+    entropy: []const u8,
+    language: wordlist.Language,
+    allocator: std.mem.Allocator,
+) ![]const u8 {
     const word_count = inferPhraseLength(entropy.len) catch {
         return Error.InvalidEntropyLength;
     };
@@ -123,7 +131,7 @@ pub fn entropyToSeedPhrase(entropy: []const u8, language: wordlist.Language, all
     h.update(entropy);
     h.final(&hash);
 
-    var words: [24]u16 = [_]u16{0} ** 24;
+    var words: [24]u16 = @splat(0);
     words[0] = (@as(u16, (entropy[0])) << 3) + (entropy[1] >> 5); // 8 + 3 (5 remaining)
     words[1] = (@as(u16, (entropy[1] & 0b11111)) << 6) + (entropy[2] >> 2); // 5 + 6 (2 remaining)
     words[2] = (@as(u16, (entropy[2] & 0b11)) << 9) + (@as(u16, entropy[3]) << 1) + (entropy[4] >> 7); // 2 + 8 + 1 (7 remaining)
@@ -166,12 +174,12 @@ pub fn entropyToSeedPhrase(entropy: []const u8, language: wordlist.Language, all
     }
 
     const lang = language.wordlist();
-    var phrase = std.ArrayList(u8).init(allocator);
-    defer phrase.deinit();
-    try phrase.appendSlice(lang[words[0]]);
-    for (1..@intFromEnum(word_count)) |i| {
-        try phrase.append(' ');
-        try phrase.appendSlice(lang[words[i]]);
+    var phrase: std.ArrayList(u8) = .empty;
+    defer phrase.deinit(allocator);
+    try phrase.appendSlice(allocator, lang[words[0]]);
+    for (1..@backingInt(word_count)) |i| {
+        try phrase.append(allocator, ' ');
+        try phrase.appendSlice(allocator, lang[words[i]]);
     }
     return allocator.dupe(u8, phrase.items);
 }
@@ -285,14 +293,18 @@ pub fn seedPhraseToEntropy(seed_phrase: []const u8, entropy: *[32]u8) ![]const u
 
 /// Generate the 64 byte seed that is deterministically
 /// generated from this seed phrase.
-pub fn createSeed(seed_phrase: []const u8, passphrase: []const u8, allocator: std.mem.Allocator) ![]const u8 {
+pub fn createSeed(
+    seed_phrase: []const u8,
+    passphrase: []const u8,
+    allocator: std.mem.Allocator,
+) ![]const u8 {
     if (seed_phrase.len == 0) {
         return Error.InvalidPhraseLength;
     }
-    var passphrase_data = std.ArrayList(u8).init(allocator);
-    defer passphrase_data.deinit();
-    try passphrase_data.appendSlice("mnemonic");
-    try passphrase_data.appendSlice(passphrase);
+    var passphrase_data: std.ArrayList(u8) = .empty;
+    defer passphrase_data.deinit(allocator);
+    try passphrase_data.appendSlice(allocator, "mnemonic");
+    try passphrase_data.appendSlice(allocator, passphrase);
     var seed: [64]u8 = undefined;
     try std.crypto.pwhash.pbkdf2(
         &seed,
@@ -330,26 +342,28 @@ pub fn detectLanguage(seed_phrase: []const u8) !wordlist.Language {
 }
 
 test "generate_entropy" {
+    const io = std.testing.io;
     var out: [32]u8 = undefined;
-    try testing.expectEqual((try generateEntropy(.length_12, &out)).len, 16);
-    try testing.expectEqual((try generateEntropy(.length_24, &out)).len, 32);
+    try testing.expectEqual((try generateEntropy(io, .length_12, &out)).len, 16);
+    try testing.expectEqual((try generateEntropy(io, .length_24, &out)).len, 32);
 }
 
 test "generate_collisions" {
     const allocator = std.testing.allocator;
+    const io = std.testing.io;
     var set = std.StringHashMap(void).init(allocator);
     defer set.deinit();
     for (0..1000) |_| {
         var out: [32]u8 = undefined;
         {
-            const entropy = try generateEntropy(.length_12, &out);
+            const entropy = try generateEntropy(io, .length_12, &out);
             const phrase = try entropyToSeedPhrase(entropy, .english, allocator);
             defer allocator.free(phrase);
             try std.testing.expect(!set.contains(phrase));
             try set.put(try allocator.dupe(u8, phrase), {});
         }
         {
-            const entropy2 = try generateEntropy(.length_24, &out);
+            const entropy2 = try generateEntropy(io, .length_24, &out);
             const phrase = try entropyToSeedPhrase(entropy2, .english, allocator);
             defer allocator.free(phrase);
             try std.testing.expect(!set.contains(phrase));
@@ -366,7 +380,7 @@ test "create_seed" {
     const allocator = std.testing.allocator;
     const seed_phrase = "member embrace push satoshi card surprise bicycle orbit vehicle fame romance envelope";
 
-    var data = [_]u8{0} ** 32;
+    var data: [32]u8 = @splat(0);
     const entropy = try seedPhraseToEntropy(seed_phrase, &data);
     try testing.expectEqualSlices(u8, entropy, &[_]u8{ 0x8a, 0xc9, 0x12, 0xba, 0xdf, 0xb2, 0x29, 0xb4, 0xc5, 0x7c, 0xdf, 0xf1, 0xea, 0x4e, 0xee, 0x25 });
 
@@ -389,7 +403,7 @@ test "seed_phrases" {
         try testing.expectEqualStrings(english_phrase, i.phrase);
 
         // Test reversing a seed phrase to entropy is correct.
-        var data = [_]u8{0} ** 32;
+        var data: [32]u8 = @splat(0);
         const entropy = try seedPhraseToEntropy(i.phrase, &data);
         try testing.expectEqualSlices(u8, entropy, i.entropy);
 
